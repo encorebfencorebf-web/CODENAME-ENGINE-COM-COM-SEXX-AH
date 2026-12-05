@@ -147,12 +147,28 @@ class MobileControls extends FlxSpriteGroup {
 		if (hitboxes.length > 0)
 			removeHitbox();
 		var p = loadJson(name, Config.MODDED_HITBOX_JSON, Config.HITBOX_JSON);
-		if (p != null && p.hitboxes != null)
+		if (p != null && p.hitboxes != null) {
+			// Cari batas paling bawah dari semua hitbox di JSON (contoh: 576 + 144 = 720)
+			var fullHeight:Float = 0;
 			for (d in p.hitboxes) {
+				var bottom:Float = d.position[1] + d.scale[1];
+				if (bottom > fullHeight)
+					fullHeight = bottom;
+			}
+
+			for (d in p.hitboxes) {
+				// Hanya hitbox NOTE_ yang dimunculkan; EXTRA_1 dan EXTRA_2 disembunyikan (tidak dibuat)
+				if (d.id == null || !StringTools.startsWith(d.id, "NOTE_"))
+					continue;
+
+				// Panjangkan ke bawah sampai penuh layar
+				d.scale[1] = Std.int(fullHeight - d.position[1]);
+
 				var b = new Hitbox(d);
 				addControl(b);
 				hitboxes.push(b);
 			}
+		}
 	}
 
 	private function addControl(c:InputHandler) {
