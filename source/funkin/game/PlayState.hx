@@ -958,16 +958,9 @@ class PlayState extends MusicBeatState
 
 	@:dox(hide) function startSong():Void
 	{
-		var ek:String = " EK " + Options.extraButtons;
-		var eks:String = " EKS " + Options.extraButtons;
-		var extraKeyString = "";
-
-		if (mobile.Config.Hitboxes.exists(Options.hitboxMode + eks) && Options.hitboxPos)
-			extraKeyString = eks;
-		else if (mobile.Config.Hitboxes.exists(Options.hitboxMode + ek))
-			extraKeyString = ek;
-
-		addHitbox(Options.hitboxMode + extraKeyString);
+		// Selalu pakai hitbox dasar (4 tombol: left, down, up, right).
+		// Varian EK/EKS (extra button) dilewati.
+		addHitbox(Options.hitboxMode);
 		addHitboxCamera();
 		for (hitbox in mobileManager.hitboxes) {
 			if (getMobilePadButton("pause") != null)
