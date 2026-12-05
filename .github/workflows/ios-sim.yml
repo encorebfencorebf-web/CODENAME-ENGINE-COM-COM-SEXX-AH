@@ -6,6 +6,9 @@ on:
 permissions:
   contents: write
 
+env:
+  HXCPP_COMPILE_CACHE: ${{ github.workspace }}/.hxcpp_cache
+
 jobs:
   build:
     name: Android Build & Release (32 + 64 bit)
@@ -14,7 +17,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@main
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Setting up Haxe
         uses: krdlab/setup-haxe@v2
@@ -27,7 +30,22 @@ jobs:
         with:
           ndk-version: r25c
 
+      - name: Restore library cache
+        id: libcache
+        uses: actions/cache@v4
+        with:
+          path: .haxelib
+          key: haxelib-android-${{ hashFiles('libs.xml') }}-${{ hashFiles('.github/workflows/*.yml') }}
+
+      - name: Restore C++ compile cache
+        uses: actions/cache@v4
+        with:
+          path: .hxcpp_cache
+          key: hxcpp-android-${{ github.sha }}
+          restore-keys: hxcpp-android-
+
       - name: Installing/Updating libraries
+        if: steps.libcache.outputs.cache-hit != 'true'
         run: |
           haxe -cp commandline -D analyzer-optimize --run Main setup -s
 
@@ -48,39 +66,11 @@ jobs:
           haxelib set flxanimate git
           haxelib set hxdiscord_rpc git
 
-      - name: Diagnosa
-        run: |
-          {
-            echo "== haxe version"
-            haxe --version
-            echo
-            echo "== haxelib list"
-            haxelib list
-            echo
-            echo "== commit library git"
-            for d in .haxelib/*/git; do
-              echo "$d: $(git -C "$d" rev-parse --short HEAD 2>/dev/null) $(git -C "$d" log -1 --format=%cd 2>/dev/null)"
-            done
-            echo
-            echo "== AndroidPlatform.hx (baris 130-160 dan 405-440)"
-            sed -n '130,160p;405,440p' .haxelib/lime/git/tools/platforms/AndroidPlatform.hx
-            echo
-            echo "== ONLY_ARM64 di mana saja"
-            grep -rn "ONLY_ARM64" . .haxelib/lime/git 2>/dev/null | head -20 || true
-            echo
-            echo "== EditorTreeMenu.hx (1-40)"
-            sed -n '1,40p' source/funkin/editors/EditorTreeMenu.hx
-            echo
-            echo "== TreeMenu.hx (1-60)"
-            sed -n '1,60p' source/funkin/options/TreeMenu.hx
-          } 2>&1 | tee diagnosa.txt
-
       - name: Rebuild Lime for Android (arm64 + armv7)
+        if: steps.libcache.outputs.cache-hit != 'true'
         run: |
-          LIME=$(haxelib libpath lime)
           haxelib run lime rebuild android -arm64
           haxelib run lime rebuild android -armv7
-          ls -la "${LIME}ndll/Android/"
 
       - name: Verify liblime (fail fast)
         run: |
@@ -88,8 +78,6 @@ jobs:
           FAIL=0
           for N in liblime-64.so liblime-v7.so; do
             F="${LIME}ndll/Android/$N"
-            echo "== $N"
-            readelf --dyn-syms "$F" | grep __emutls_get_address || true
             if readelf --dyn-syms "$F" | grep __emutls_get_address | grep -q " UND "; then
               echo "$N masih rusak (UND __emutls_get_address)"
               FAIL=1
@@ -100,26 +88,17 @@ jobs:
 
       - name: Building the game (32 + 64 bit)
         run: |
+          mkdir -p .hxcpp_cache
           set -o pipefail
-          haxelib run lime build android -final -arm64 -armv7 -verbose 2>&1 | tee build.log
+          haxelib run lime build android -final -arm64 -armv7 2>&1 | tee build.log
 
-      - name: Upload diagnosa & log
+      - name: Upload log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: diagnosa-dan-log
-          path: |
-            diagnosa.txt
-            build.log
+          name: build-log
+          path: build.log
           if-no-files-found: warn
-
-      - name: Inspect native libs
-        run: |
-          APK=$(find export -name "*.apk" | head -1)
-          echo "APK: $APK"
-          rm -rf /tmp/apk && mkdir -p /tmp/apk && unzip -q "$APK" -d /tmp/apk
-          echo "== ABI di dalam APK (harus ada arm64-v8a DAN armeabi-v7a)"
-          ls /tmp/apk/lib/
 
       - name: Uploading artifact (entire build)
         uses: actions/upload-artifact@v4
