@@ -221,6 +221,7 @@ class MobileUtil
 	/**
 	 * Extract folder `mods/` dari APK ke storage (getDirectory() + "mods/").
 	 * Hanya jalan sekali per versi app (pakai file marker).
+	 * Marker hanya ditulis kalau SEMUA file berhasil di-extract.
 	 * Hapus file `.extracted_<version>` di folder mods untuk paksa ekstrak ulang.
 	 */
 	public static function copyMods():Void {
@@ -234,6 +235,8 @@ class MobileUtil
 
 		try {
 			if (!FileSystem.exists(modsTarget)) FileSystem.createDirectory(modsTarget);
+
+			var failed = 0;
 
 			for (assetKey in Assets.list()) {
 				var cleanPath = assetKey;
@@ -249,10 +252,11 @@ class MobileUtil
 				var bytes:Bytes = null;
 				try bytes = Assets.getBytes(assetKey) catch (e:Dynamic) {}
 				if (bytes != null) File.saveBytes(fullPath, bytes);
-				else trace('Gagal extract: $assetKey');
+				else { failed++; trace('Gagal extract: $assetKey'); }
 			}
 
-			File.saveContent(marker, "ok");
+			// marker hanya ditulis kalau semua file sukses
+			if (failed == 0) File.saveContent(marker, "ok");
 		} catch (e:Dynamic) {
 			trace('Mods Copy Error: $e');
 		}
