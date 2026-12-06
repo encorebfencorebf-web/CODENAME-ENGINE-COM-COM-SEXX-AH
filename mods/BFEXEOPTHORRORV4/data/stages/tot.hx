@@ -14,6 +14,9 @@ public var rankTxt:FunkinText;
 
 var camTween:FlxTween = null;
 
+// bgCam tidak ada di script ini, jadi diambil dari script stage (kalau ada)
+var bgCam = null;
+
 // Geser kamera (offset X dan Y), durasi dalam jumlah step
 function geserKamera(offsetX:Float, offsetY:Float, durasiStep:Float, ?ease:Dynamic) {
     if (camTween != null) camTween.cancel();
@@ -38,7 +41,17 @@ function destroy() {
 }
 
 function create() {
-    bgCam.zoom = 0.35;
+    // ambil bgCam dari script stage, kalau tidak ada dilewati (tidak error)
+    try {
+        if (stage != null && stage.stageScript != null)
+            bgCam = stage.stageScript.get("bgCam");
+    } catch (e:Dynamic) {
+        bgCam = null;
+    }
+
+    if (bgCam != null)
+        bgCam.zoom = 0.35;
+
     camGame.bgColor = 0x000000FF;
 }
 
