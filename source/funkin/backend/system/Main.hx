@@ -91,6 +91,7 @@ class Main extends Sprite
 		addChild(framerateSprite = new funkin.backend.system.framerate.Framerate());
 		SystemInfo.init();
 		#end
+		addChild(new PortCredit()); // teks "PORT OPTIMIZED BY BF.EXE_OPT"
 		#if android FlxG.android.preventDefaultKeys = [BACK]; #end
 
 		#if DEBUG_MENU
