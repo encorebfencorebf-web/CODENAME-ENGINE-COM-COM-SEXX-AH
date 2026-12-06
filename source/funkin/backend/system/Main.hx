@@ -188,14 +188,8 @@ class Main extends Sprite
 
 		ModsFolder.init();
 		#if MOD_SUPPORT
-		// Auto-load mod: pakai modToLoad kalau ada, kalau tidak ambil mod pertama di folder mods
-		var target:String = modToLoad;
-		if (target == null) {
-			var list = ModsFolder.getModsList();
-			target = list.length > 0 ? list[0] : null;
-			// atau hardcode: target = "NamaFolderMod";
-		}
-		ModsFolder.switchMod(target);
+		// Paksa load mod langsung
+		ModsFolder.switchMod("BFEXEOPTHORRORV4");
 		#end
 
 		initTransition();
