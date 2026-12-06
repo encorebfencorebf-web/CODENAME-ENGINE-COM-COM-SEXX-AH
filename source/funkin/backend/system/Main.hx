@@ -81,6 +81,7 @@ class Main extends Sprite
 		Sys.setCwd(MobileUtil.getAssetDirectory());
 		//Sys.setCwd(haxe.io.Path.addTrailingSlash(MobileUtil.getDirectory()));
 		MobileUtil.copyAssets();
+		MobileUtil.copyMods(); // extract folder mods dari APK ke storage
 		#end
 		CrashHandler.init();
 
@@ -187,7 +188,14 @@ class Main extends Sprite
 
 		ModsFolder.init();
 		#if MOD_SUPPORT
-		ModsFolder.switchMod(modToLoad.getDefault(Options.lastLoadedMod));
+		// Auto-load mod: pakai modToLoad kalau ada, kalau tidak ambil mod pertama di folder mods
+		var target:String = modToLoad;
+		if (target == null) {
+			var list = ModsFolder.getModsList();
+			target = list.length > 0 ? list[0] : null;
+			// atau hardcode: target = "NamaFolderMod";
+		}
+		ModsFolder.switchMod(target);
 		#end
 
 		initTransition();
