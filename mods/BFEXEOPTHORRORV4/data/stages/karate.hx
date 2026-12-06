@@ -1,9 +1,6 @@
 import flixel.input.keyboard.FlxKey;
 import openfl.display.BlendMode;
 
-var camStrumOpp:FlxCamera;
-var camStrumMtt:FlxCamera;
-var camStrumPly:FlxCamera;
 var mattFirstX:Float;
 var matt;
 var bf;
@@ -15,10 +12,8 @@ var canShake:Bool = false;
 var verySHAKE:Bool = false;
 var use6KControls:Bool = false;
 
-// =====================================================================
-// SKIN 6K + HITBOX 6 (plusleft / plusright)
-// =====================================================================
-// skin rempalago dihapus (bug) -> pakai skin bawaan stage/engine
+// Dibaca sekali di postCreate (dulu FlxG.save.data.mech dibaca berulang-ulang)
+var mechOn:Bool = false;
 
 // =====================================================================
 // CACHE LANE (hitung sekali, bukan tiap note)
@@ -30,32 +25,84 @@ var sixKeyLines = [1];
 var fourKeyMap = [0, 2, 1, 3, -1, -1];
 var sixKeyMap  = [0, 2, 1, 3, 2, 1];
 
-function keyHeld(c, k:Int):Bool {
-    if (k == 0) return c.NOTE_LEFT;
-    if (k == 1) return c.NOTE_UP;
-    if (k == 2) return c.NOTE_DOWN;
-    if (k == 3) return c.NOTE_RIGHT;
-    return false;
+// =====================================================================
+// STRUMLINE TANPA KAMERA TAMBAHAN
+//   baris 0 = lawan, baris 1 = pemain, baris 2 = Matt
+// =====================================================================
+var baseX = [[], [], []];
+var plyBase = [535, 649, 759, 873, 647, 759];
+var plyStartOff:Float = 200;
+var plyFinalOff:Float = -110;
+var plyFinalX = [425, 539, 869, 983, 647, 759];
+
+function setLineVisible(line, v:Bool) {
+    line.visible = v;
+    try {
+        line.notes.visible = v;
+    } catch (e:Dynamic) {}
 }
 
-function keyDown(c, k:Int):Bool {
-    if (k == 0) return c.NOTE_LEFT_P;
-    if (k == 1) return c.NOTE_UP_P;
-    if (k == 2) return c.NOTE_DOWN_P;
-    if (k == 3) return c.NOTE_RIGHT_P;
-    return false;
+function saveBases() {
+    for (l in [0, 2]) {
+        var line = strumLines.members[l];
+        for (i in 0...line.members.length)
+            baseX[l].push(line.members[i].x);
+    }
 }
 
-function keyUp(c, k:Int):Bool {
-    if (k == 0) return c.NOTE_LEFT_R;
-    if (k == 1) return c.NOTE_UP_R;
-    if (k == 2) return c.NOTE_DOWN_R;
-    if (k == 3) return c.NOTE_RIGHT_R;
-    return false;
+function lineSet(l:Int, a:Float, offX:Float) {
+    var line = strumLines.members[l];
+    for (i in 0...line.members.length) {
+        var s = line.members[i];
+        s.alpha = a;
+        if (l != 1) s.x = baseX[l][i] + offX;
+    }
+    setLineVisible(line, a > 0.01);
+}
+
+function lineFade(l:Int, a:Float, t:Float, ?ease) {
+    if (ease == null) ease = FlxEase.quadOut;
+    var line = strumLines.members[l];
+    if (a > 0) setLineVisible(line, true);
+
+    for (i in 0...line.members.length) {
+        // strum 4 & 5 (plusleft/plusright) hanya ikut setelah mode 6K aktif
+        if (l == 1 && !use6KControls && i > 3) continue;
+
+        var s = line.members[i];
+        FlxTween.cancelTweensOf(s, ["alpha"]);
+
+        if (i == 0) {
+            FlxTween.tween(s, {alpha : a}, t, {ease: ease, onComplete: function(_) {
+                if (a <= 0.01) setLineVisible(line, false);
+            }});
+        } else {
+            FlxTween.tween(s, {alpha : a}, t, {ease: ease});
+        }
+    }
+}
+
+function lineSlide(l:Int, a:Float, offX:Float, t:Float, ?ease) {
+    if (ease == null) ease = FlxEase.expoOut;
+    var line = strumLines.members[l];
+    if (a > 0) setLineVisible(line, true);
+
+    for (i in 0...line.members.length) {
+        var s = line.members[i];
+        FlxTween.cancelTweensOf(s, ["alpha", "x"]);
+
+        if (i == 0) {
+            FlxTween.tween(s, {alpha : a, x : baseX[l][i] + offX}, t, {ease: ease, onComplete: function(_) {
+                if (a <= 0.01) setLineVisible(line, false);
+            }});
+        } else {
+            FlxTween.tween(s, {alpha : a, x : baseX[l][i] + offX}, t, {ease: ease});
+        }
+    }
 }
 
 // =====================================================================
-// TOUCH 6 LANE BUATAN SENDIRI (tanpa hitbox engine, tanpa sprite, tanpa kamera)
+// TOUCH 6 LANE BUATAN SENDIRI (SAMA SEPERTI SCRIPT ASLI, TIDAK DIUBAH)
 // Layar dibagi 6 kolom sama lebar. Urutan kolom -> lane:
 //   kiri(0), bawah(1), plusleft(4), plusright(5), atas(2), kanan(3)
 // =====================================================================
@@ -66,19 +113,10 @@ var touchPrev = [false, false, false, false, false, false];
 var pauseZoneW:Float = 140;                // sentuhan di pojok kanan atas diabaikan (tombol pause)
 var pauseZoneH:Float = 90;
 
-// Koreksi posisi sentuh: layar HP lebih lebar dari game (ada bar hitam kiri/kanan),
-// jadi koordinat sentuhan bisa bergeser. Dihitung otomatis di startTouch6().
-// Kalau masih meleset, ubah nilai touchOffsetX secara manual setelah calcTouchOffset() dipanggil.
 var touchOffsetX:Float = 0;
 
-// ============================================================
-// PENGATURAN GESER ZONA SENTUH (satuan piksel game, 1280 = lebar game)
-// Hanya menggeser area sentuh, gambar zona tidak ikut bergeser.
-//   nilai NEGATIF = area sentuh geser ke KIRI
-//   nilai POSITIF = area sentuh geser ke KANAN
-// touchLeftMove  : 3 zona kiri
-// touchRightMove : 3 zona kanan
-// ============================================================
+// Geser area sentuh (satuan piksel game, 1280 = lebar game)
+//   NEGATIF = ke KIRI, POSITIF = ke KANAN
 var touchLeftMove:Float = -280;
 var touchRightMove:Float = 0;
 
@@ -91,20 +129,13 @@ function calcTouchOffset() {
     } catch (e:Dynamic) {}
 }
 
-// Visual 6 zona sentuh: 6 sprite 1x1 piksel yang di-scale (hampir tanpa memori)
-// Urutan warna per kolom layar: kiri, bawah, plusleft, plusright, atas, kanan
 var touchZones = [];
 var zoneColors = [0xC24B99, 0x00FFFF, 0xFFD700, 0xFF8C00, 0x12FA05, 0xF9393F];
 var zoneIdleAlpha:Float = 0.10;
 var zonePressAlpha:Float = 0.38;
 
-// Lebar tiap zona = 12.5% layar -> 3 zona kiri (0-37.5%), tengah kosong (25%), 3 zona kanan (62.5-100%)
-// Kecilkan angka ini kalau mau tengah makin luas, besarkan kalau mau zona makin lebar
 var zoneFrac:Float = 0.125;
 
-// Pengaturan ringan-berat gambar zona (kalau HP lag):
-// showZones      : false = gambar zona tidak dibuat sama sekali (sentuhan tetap jalan)
-// zoneHeightFrac : tinggi gambar zona, 1.0 = penuh layar, 0.4 = hanya 40% bagian bawah (lebih ringan)
 var showZones:Bool = true;
 var zoneHeightFrac:Float = 1.0;
 
@@ -113,8 +144,6 @@ function setZonesVisible(v:Bool) {
         z.visible = v;
 }
 
-// Hapus SEMUA event 'Screen Coverer' (layar hitam) dari daftar event yang sedang berjalan.
-// File chart TIDAK diubah, hanya daftar event di memori saat lagu dimainkan.
 function removeBlackCovers() {
     var list = null;
     try {
@@ -136,7 +165,6 @@ function removeBlackCovers() {
     trace("Screen Coverer dihapus: " + removed);
 }
 
-// posisi X kiri zona untuk kolom c (0-2 = kiri, 3-5 = kanan)
 function zoneX(c:Int):Float {
     var zw:Float = FlxG.width * zoneFrac;
     if (c < 3) return c * zw;
@@ -184,11 +212,16 @@ function startTouch6() {
         }
     } catch (e:Dynamic) {}
 
-    // gambar 6 hitbox buatan sendiri
     try {
         buildTouchZones();
     } catch (e:Dynamic) {}
 }
+
+// Status sentuh per lane, dihitung SEKALI per frame di readTouches().
+// Strum cukup membaca array ini (tanpa fungsi bertingkat).
+var kHeld = [false, false, false, false, false, false];
+var kJust = [false, false, false, false, false, false];
+var kRel  = [false, false, false, false, false, false];
 
 function readTouches() {
     for (i in 0...6) {
@@ -197,6 +230,7 @@ function readTouches() {
     }
 
     var w:Float = FlxG.width;
+    var zw:Float = w * zoneFrac;
 
     for (t in FlxG.touches.list) {
         if (t == null || !t.pressed) continue;
@@ -208,16 +242,13 @@ function readTouches() {
         // lewati area tombol pause
         if (x > w - pauseZoneW && y < pauseZoneH) continue;
 
-        // geser area sentuh kiri / kanan (lihat pengaturan di atas)
+        // geser area sentuh kiri / kanan
         if (x < w / 2) x -= touchLeftMove;
         else x -= touchRightMove;
 
-        // sentuhan di bar hitam / luar layar dihitung zona terdekat
         if (x < 0) x = 0;
         if (x > w - 1) x = w - 1;
 
-        // 3 zona kiri + 3 zona kanan, bagian tengah diabaikan
-        var zw:Float = w * zoneFrac;
         var col:Int = -1;
 
         if (x < zw * 3)
@@ -231,8 +262,19 @@ function readTouches() {
         touchHeld[touchColumns[col]] = true;
     }
 
+    var hasZones:Bool = touchZones.length == 6;
+
+    for (i in 0...6) {
+        var h:Bool = touchHeld[i];
+        var p:Bool = touchPrev[i];
+
+        kHeld[i] = h;
+        kJust[i] = h && !p;
+        kRel[i]  = !h && p;
+    }
+
     // nyalakan zona yang ditekan (hanya kalau statusnya berubah)
-    if (touchZones.length == 6) {
+    if (hasZones) {
         for (c in 0...6) {
             var l:Int = touchColumns[c];
             if (touchHeld[l] != touchPrev[l])
@@ -244,21 +286,6 @@ function readTouches() {
 function update(elapsed:Float) {
     if (useTouch && use6KControls)
         readTouches();
-}
-
-function lanePressed(line, lane:Int):Bool {
-    if (useTouch && use6KControls) return touchHeld[lane];
-    return keyHeld(line.controls, use6KControls ? sixKeyMap[lane] : fourKeyMap[lane]);
-}
-
-function laneJustPressed(line, lane:Int):Bool {
-    if (useTouch && use6KControls) return touchHeld[lane] && !touchPrev[lane];
-    return keyDown(line.controls, use6KControls ? sixKeyMap[lane] : fourKeyMap[lane]);
-}
-
-function laneJustReleased(line, lane:Int):Bool {
-    if (useTouch && use6KControls) return !touchHeld[lane] && touchPrev[lane];
-    return keyUp(line.controls, use6KControls ? sixKeyMap[lane] : fourKeyMap[lane]);
 }
 
 function getKeyNames(k:Int) {
@@ -288,7 +315,6 @@ function laneKey(lineID:Int, id:Int, time:Float):Int {
 }
 
 // Bangun peta lane SEKALI per strumline.
-// Ringan: tanpa Map string, tanpa sort kalau chart sudah urut, hanya simpan note lane 4/5.
 function buildLaneMap(lineID:Int) {
     laneBuilt.set(lineID, true);
 
@@ -298,7 +324,6 @@ function buildLaneMap(lineID:Int) {
     var notes = chartLine.notes;
     var total:Int = notes.length;
 
-    // cek cepat: sudah urut waktu & tidak ada null?
     var isSorted:Bool = true;
     var lastTime:Float = -999999999;
     for (i in 0...total) {
@@ -334,7 +359,6 @@ function buildLaneMap(lineID:Int) {
 
             var occupied:Bool = previousLane == target;
 
-            // note lain di waktu yang sama pada lane target (list urut -> cukup cek tetangga)
             if (!occupied) {
                 var j:Int = i - 1;
                 while (j >= 0 && list[j].time == cur.time) {
@@ -357,7 +381,6 @@ function buildLaneMap(lineID:Int) {
                 }
             }
 
-            // note berikutnya (waktu beda) sudah di lane target
             if (!occupied && i + 1 < total) {
                 var next = list[i + 1];
                 if (next.id == target && next.time != cur.time)
@@ -392,10 +415,10 @@ function onPostGenerateStrums(event) {
 }
 
 function postCreate() {
+    mechOn = FlxG.save.data.mech == true;
+
     matt = strumLines.members[2].characters[0];
     bf = strumLines.members[1].characters[0];
-
-    // (blackOverlay dihapus: tidak ada lagi layar hitam intro)
 
     healthBar.alpha = 0;
     healthBarBG.alpha = 0;
@@ -411,62 +434,71 @@ function postCreate() {
     mattFirstX = matt.x;
     matt.x -= 2000;
 
-    camStrumOpp = new HudCamera();
-    camStrumOpp.bgColor = 0;
-    FlxG.cameras.add(camStrumOpp, false);
-    strumLines.members[0].cameras = [camStrumOpp];
-    camStrumOpp.alpha = 0;
+    // ---- Strumline tanpa kamera tambahan ----
+    saveBases();
 
-    camStrumMtt = new HudCamera();
-    camStrumMtt.bgColor = 0;
-    FlxG.cameras.add(camStrumMtt, false);
-    strumLines.members[2].cameras = [camStrumMtt];
-    camStrumMtt.alpha = 0;
-    camStrumMtt.x = -200;
+    lineSet(0, 0, 0);
+    lineSet(2, 0, -200);
 
-    camStrumPly = new HudCamera();
-    camStrumPly.bgColor = 0;
-    FlxG.cameras.add(camStrumPly, false);
-    strumLines.members[1].cameras = [camStrumPly];
-    camStrumPly.alpha = 0;
-    camStrumPly.x += 200;
+    var playerLine = strumLines.members[1];
+    for (i in 0...6)
+        playerLine.members[i].x = plyBase[i] + plyStartOff;
+    lineSet(1, 0, 0);
 
-    camStrumOpp.downscroll = PlayState.instance.downscroll;
-    camStrumMtt.downscroll = PlayState.instance.downscroll;
-    camStrumPly.downscroll = PlayState.instance.downscroll;
+    // 2 strum ekstra (atas/bawah): disembunyikan lewat visible (satu kali saja).
+    // Engine bisa menaikkan alpha-nya lagi saat intro, tapi visible tidak disentuh engine.
+    // Baru ditampilkan lagi di step 1841.
+    playerLine.members[4].visible = false;
+    playerLine.members[5].visible = false;
 
     ibg.alpha = 0;
     imontes.alpha = 0;
     isand.alpha = 0;
     ifloor.alpha = 0;
 
-    // 4 Key pos
-    strumLines.members[1].members[0].x = 535;
-    strumLines.members[1].members[1].x = 649;
-    strumLines.members[1].members[4].x = 647;
-    strumLines.members[1].members[5].x = 759;
-    strumLines.members[1].members[2].x = 759;
-    strumLines.members[1].members[3].x = 873;
-
-    var playerLine = strumLines.members[1];
-
+    // ---- Input strum pemain ----
+    // Dulu: closure -> lanePressed -> keyHeld (3 pemanggilan per strum per frame).
+    // Sekarang: 1 closure, tanpa fungsi bertingkat. Mode sentuh membaca array kHeld/kJust/kRel.
     for (strum in playerLine.members)
     {
-        var lane = strum.ID;
+        var lane:Int = strum.ID;
+        var k4:Int = fourKeyMap[lane];
+        var k6:Int = sixKeyMap[lane];
 
         strum.getPressed = function(line)
         {
-            return lanePressed(line, lane);
+            if (use6KControls && useTouch) return kHeld[lane];
+            var k:Int = use6KControls ? k6 : k4;
+            if (k < 0) return false;
+            var c = line.controls;
+            if (k == 0) return c.NOTE_LEFT;
+            if (k == 1) return c.NOTE_UP;
+            if (k == 2) return c.NOTE_DOWN;
+            return c.NOTE_RIGHT;
         };
 
         strum.getJustPressed = function(line)
         {
-            return laneJustPressed(line, lane);
+            if (use6KControls && useTouch) return kJust[lane];
+            var k:Int = use6KControls ? k6 : k4;
+            if (k < 0) return false;
+            var c = line.controls;
+            if (k == 0) return c.NOTE_LEFT_P;
+            if (k == 1) return c.NOTE_UP_P;
+            if (k == 2) return c.NOTE_DOWN_P;
+            return c.NOTE_RIGHT_P;
         };
 
         strum.getJustReleased = function(line)
         {
-            return laneJustReleased(line, lane);
+            if (use6KControls && useTouch) return kRel[lane];
+            var k:Int = use6KControls ? k6 : k4;
+            if (k < 0) return false;
+            var c = line.controls;
+            if (k == 0) return c.NOTE_LEFT_R;
+            if (k == 1) return c.NOTE_UP_R;
+            if (k == 2) return c.NOTE_DOWN_R;
+            return c.NOTE_RIGHT_R;
         };
     }
 
@@ -487,8 +519,7 @@ function postCreate() {
     elespiritu = strumLines.members[1].characters[2];
     elespiritu.alpha = 0;
 
-    // Hitung peta lane di awal supaya tidak lag saat lagu jalan
-    if (FlxG.save.data.mech == true)
+    if (mechOn)
         for (id in sixKeyLines)
             buildLaneMap(id);
 
@@ -513,18 +544,18 @@ function stepHit(curStep:Int) {
             scoreTxt.alpha = 1;
             accuracyTxt.alpha = 1;
             missesTxt.alpha = 1;
-            FlxTween.tween(camStrumOpp, {alpha : 1}, .75);
-            FlxTween.tween(camStrumPly, {alpha : 1}, .75);
+            lineFade(0, 1, .75, FlxEase.linear);
+            lineFade(1, 1, .75, FlxEase.linear);
 
         case 438:
             FlxTween.tween(matt, {x : mattFirstX}, 1, {ease: FlxEase.expoOut});
 
         case 443, 890, 1585:
-            FlxTween.tween(camStrumOpp, {alpha : 0, x : -200}, .25, {ease: FlxEase.expoOut});
-            FlxTween.tween(camStrumMtt, {alpha : 1, x : 0}, .5, {ease: FlxEase.expoOut});
+            lineSlide(0, 0, -200, .25);
+            lineSlide(2, 1, 0, .5);
         case 737, 1057:
-            FlxTween.tween(camStrumOpp, {alpha : 1, x : 0}, .5, {ease: FlxEase.expoOut});
-            FlxTween.tween(camStrumMtt, {alpha : 0, x : -200}, .25, {ease: FlxEase.expoOut});
+            lineSlide(0, 1, 0, .5);
+            lineSlide(2, 0, -200, .25);
 
         case 705:
             FlxTween.tween(matt, {x : matt.x + 200}, .1, {ease: FlxEase.quadOut});
@@ -547,20 +578,14 @@ function stepHit(curStep:Int) {
             }});
         case 1313:
             camHUD.alpha = 0;
-            camStrumOpp.alpha = 0;
-            camStrumPly.alpha = 0;
         case 1342:
-            FlxTween.tween(camStrumOpp, {alpha : 1}, 4, {ease: FlxEase.quadOut});
             FlxTween.tween(camHUD, {alpha : 1}, 4, {ease: FlxEase.quadOut});
-            FlxTween.tween(camStrumPly, {alpha : 1}, 4, {ease: FlxEase.quadOut});
         case 1825:
             canShake = true;
         case 2766:
             FlxTween.tween(camHUD, {alpha : 0}, .66, {ease: FlxEase.quadOut});
-            FlxTween.tween(camStrumPly, {alpha : 0}, .66, {ease: FlxEase.quadOut});
         case 2785:
             FlxTween.tween(camHUD, {alpha : 1}, .33, {ease: FlxEase.quadOut});
-            FlxTween.tween(camStrumPly, {alpha : 1}, .33, {ease: FlxEase.quadOut});
         case 3025:
             sol.alpha = 0;
             torre.alpha = 0;
@@ -589,7 +614,6 @@ function stepHit(curStep:Int) {
             canShake = false;
             setZonesVisible(false);
             FlxTween.tween(camHUD, {alpha : 0}, 1, {ease: FlxEase.quadOut});
-            FlxTween.tween(camStrumPly, {alpha : 0}, 1, {ease: FlxEase.quadOut});
         case 3554:
             FlxTween.tween(elespiritu, {alpha : 0}, .5, {ease: FlxEase.quadOut});
         case 3721:
@@ -605,16 +629,16 @@ function stepHit(curStep:Int) {
             missesTxt.alpha = 0;
     }
 
-    if (FlxG.save.data.mech == true) { // NO MECHANICS
+    if (mechOn) { // NO MECHANICS
         switch (curStep) {
             case 2766:
-                FlxTween.tween(camStrumOpp, {alpha : 0}, .66, {ease: FlxEase.quadOut});
+                lineFade(0, 0, .66);
             case 2785:
-                FlxTween.tween(camStrumOpp, {alpha : 1}, .33, {ease: FlxEase.quadOut});
+                lineFade(0, 1, .33);
             case 3546, 3701:
-                FlxTween.tween(camStrumOpp, {alpha : 0}, 1, {ease: FlxEase.quadOut});
+                lineFade(0, 0, 1);
             case 3625:
-                FlxTween.tween(camStrumOpp, {alpha : 1}, .5, {ease: FlxEase.quadOut});
+                lineFade(0, 1, .5);
         }
     } else {
         switch (curStep) {
@@ -622,47 +646,42 @@ function stepHit(curStep:Int) {
                 use6KControls = true;
                 startTouch6();
 
-                FlxTween.tween(camStrumOpp, {alpha : 1, x : 0}, .5, {ease: FlxEase.expoOut});
-                FlxTween.tween(camStrumMtt, {alpha : 0, x : -200}, .45);
+                lineSlide(0, 1, 0, .5);
+                lineSlide(2, 0, -200, .45, FlxEase.linear);
                 FlxTween.tween(comboGroup, {x : 115}, .55, {ease: FlxEase.expoOut});
-                FlxTween.tween(camStrumPly, {x : camStrumPly.x - 310}, .5, {ease: FlxEase.expoOut});
 
                 var pl = strumLines.members[1];
-                FlxTween.tween(pl.members[0], {x : 425}, .5, {ease: FlxEase.expoOut});
-                FlxTween.tween(pl.members[1], {x : 539}, .5, {ease: FlxEase.expoOut});
-                FlxTween.tween(pl.members[2], {x : 869}, .5, {ease: FlxEase.expoOut});
-                FlxTween.tween(pl.members[3], {x : 983}, .5, {ease: FlxEase.expoOut});
-                FlxTween.tween(pl.members[4], {alpha : 1, x : 647}, .5, {ease: FlxEase.expoOut});
-                FlxTween.tween(pl.members[5], {alpha : 1, x : 759}, .5, {ease: FlxEase.expoOut});
+
+                // 2 strum ekstra ditampilkan lagi
+                pl.members[4].visible = true;
+                pl.members[5].visible = true;
+
+                for (i in 0...6) {
+                    var s = pl.members[i];
+                    FlxTween.cancelTweensOf(s, ["x"]);
+                    if (i > 3) {
+                        FlxTween.tween(s, {alpha : 1, x : plyFinalX[i] + plyFinalOff}, .5, {ease: FlxEase.expoOut});
+                    } else {
+                        FlxTween.tween(s, {x : plyFinalX[i] + plyFinalOff}, .5, {ease: FlxEase.expoOut});
+                    }
+                }
 
                 new FlxTimer().start(0.52, function(tmr) {
                     show6KKeybinds(strumLines.members[1]);
                 });
-            case 2401, 2913, 3201:
-                FlxTween.tween(camStrumOpp, {alpha : 0, x : -200}, .25, {ease: FlxEase.expoOut});
-                FlxTween.tween(camStrumMtt, {alpha : 1, x : 0}, .5, {ease: FlxEase.expoOut});
-            case 2529, 3041, 3297:
-                FlxTween.tween(camStrumOpp, {alpha : 1, x : 0}, .5, {ease: FlxEase.expoOut});
-                FlxTween.tween(camStrumMtt, {alpha : 0, x : -200}, .25, {ease: FlxEase.expoOut});
             case 1880:
-                camStrumOpp.visible = false;
-                camStrumMtt.visible = false;
+                lineSet(0, 0, 0);
+                lineSet(2, 0, -200);
         }
     }
 }
 
-// Setelah event "Alt Animation Toggle" lawan memakai animasi "-alt". Karakter *_night (hasil
-// Change Character) bisa saja tidak punya animasi "-alt" -> diam. Kalau animasi alt tidak ada
-// di karakter itu, pakai animasi biasa.
 var singBase = ["singLEFT", "singDOWN", "singUP", "singRIGHT"];
 
-function fixAltSuffix(event) {
+function fixAltSuffix(event, sfx) {
     try {
         var dir:Int = event.direction;
         if (dir < 0 || dir > 3) return;
-
-        var sfx = event.animSuffix;
-        if (sfx == null || sfx == "") return;
 
         var ch = event.character;
         if (ch == null) return;
@@ -673,27 +692,25 @@ function fixAltSuffix(event) {
 }
 
 function onNoteHit(event) {
-    fixAltSuffix(event);
+    // fixAltSuffix hanya dipanggil kalau memang ada suffix (hampir semua note tidak punya)
+    var sfx = event.animSuffix;
+    if (sfx != null && sfx != "")
+        fixAltSuffix(event, sfx);
 
-    if (event.character != bf)
-    {
-        if (!canShake) return;
+    if (event.character == bf || !canShake) return;
 
-        var damage:Float = verySHAKE ? 0.02 : 0.01;
-        var shakeIntensity:Float = verySHAKE ? 0.0045 : 0.0015;
+    var damage:Float = verySHAKE ? 0.02 : 0.01;
+    var shakeIntensity:Float = verySHAKE ? 0.0045 : 0.0015;
 
-        FlxG.camera.shake(shakeIntensity, 0.1);
-        if (FlxG.save.data.mech != true) {
-            health = Math.max(0.32, health - damage);
-        }
+    FlxG.camera.shake(shakeIntensity, 0.1);
+    if (!mechOn) {
+        health = Math.max(0.32, health - damage);
     }
 }
 
 function onNoteCreation(event) {
-    // keluar cepat untuk strumline non-6K
-    if (!sixKeyLines.contains(event.strumLineID)) return;
-
-    if (FlxG.save.data.mech != true) return;
+    // keluar paling cepat: bukan mode mech, atau bukan strumline 6K (baris 1)
+    if (!mechOn || event.strumLineID != 1) return;
 
     var note = event.note;
 
@@ -714,7 +731,6 @@ function onNoteCreation(event) {
         return;
     }
 
-    // Ringan: tinggal lookup dari cache
     var lineID = event.strumLineID;
     if (!laneBuilt.exists(lineID)) buildLaneMap(lineID);
 
@@ -733,12 +749,12 @@ function show6KKeybinds(strumGroup) {
     var order = [0, 1, 4, 5, 2, 3];
 
     var positions = [
-        425,
-        539,
-        869,
-        983,
-        647,
-        759
+        425 + plyFinalOff,
+        539 + plyFinalOff,
+        869 + plyFinalOff,
+        983 + plyFinalOff,
+        647 + plyFinalOff,
+        759 + plyFinalOff
     ];
 
     for (i in 0...order.length) {
@@ -763,7 +779,7 @@ function show6KKeybinds(strumGroup) {
         warning.antialiasing = true;
         warning.updateHitbox();
 
-        warning.x = (FlxG.width - 618) / 2 + 105;
+        warning.x = (FlxG.width - 618) / 2 + 105 + plyFinalOff;
 
         var strumY = strumGroup.members[0].y;
         var targetY = strumY + 175;
@@ -772,7 +788,7 @@ function show6KKeybinds(strumGroup) {
         warning.angle = 12;
         warning.alpha = 0;
 
-        warning.cameras = strumGroup.cameras;
+        warning.cameras = [camHUD];
 
         var state = PlayState.instance;
         var layer = state.members.indexOf(strumLines);
@@ -822,7 +838,7 @@ function spawn6KKeybind(strumGroup, lane:Int, posX:Float) {
     label1.y = finalY - 25;
     label1.angle = 180;
     label1.alpha = 0;
-    label1.cameras = strumGroup.cameras;
+    label1.cameras = [camHUD];
 
     var label2 = null;
 
@@ -841,7 +857,7 @@ function spawn6KKeybind(strumGroup, lane:Int, posX:Float) {
         label2.y = finalY + 5;
         label2.angle = 180;
         label2.alpha = 0;
-        label2.cameras = strumGroup.cameras;
+        label2.cameras = [camHUD];
     }
 
     var layer = state.members.indexOf(strumLines);
