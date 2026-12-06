@@ -28,6 +28,7 @@ function geserKamera(offsetX:Float, offsetY:Float, durasiStep:Float, ?ease:Dynam
     camTween = FlxTween.num(0, 1, dur, {
         ease: ease == null ? FlxEase.quadInOut : ease
     }, function(v:Float) {
+        if (camGame == null || camGame.targetOffset == null) return;
         camGame.targetOffset.x = awalX + (offsetX - awalX) * v;
         camGame.targetOffset.y = awalY + (offsetY - awalY) * v;
     });
@@ -36,8 +37,15 @@ function geserKamera(offsetX:Float, offsetY:Float, durasiStep:Float, ?ease:Dynam
 // Reset kalau restart / keluar lagu
 function destroy() {
     if (camTween != null) camTween.cancel();
-    camGame.targetOffset.x = 0;
-    camGame.targetOffset.y = 0;
+    camTween = null;
+
+    // saat keluar/restart, camGame bisa sudah di-destroy duluan, jadi dicek dulu
+    try {
+        if (camGame != null && camGame.targetOffset != null) {
+            camGame.targetOffset.x = 0;
+            camGame.targetOffset.y = 0;
+        }
+    } catch (e:Dynamic) {}
 }
 
 function create() {
