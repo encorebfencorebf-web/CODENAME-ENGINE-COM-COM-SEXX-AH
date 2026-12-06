@@ -394,10 +394,6 @@ function pixelStuff()
     healthBarBG.visible = false;
     iconP1.visible = false;
     iconP2.visible = false;
-
-
-    for(i in cpuStrums.members)
-        i.x -= 720;
 }
 
 function update(e)
@@ -596,7 +592,6 @@ function stepHit(curStep:Int)
             bgBlack.exists = false;
 
             hilangkanBanner();
-            camHUD.visible = false;
             pixelCam.visible = false;
 
             // objek bagian sebelumnya sudah tidak dipakai lagi
