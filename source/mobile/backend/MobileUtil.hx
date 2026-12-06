@@ -219,6 +219,47 @@ class MobileUtil
 	#end
 
 	/**
+	 * Extract folder `mods/` dari APK ke storage (getDirectory() + "mods/").
+	 * Hanya jalan sekali per versi app (pakai file marker).
+	 * Hapus file `.extracted_<version>` di folder mods untuk paksa ekstrak ulang.
+	 */
+	public static function copyMods():Void {
+		#if mobile
+		var modsTarget = getDirectory() + "mods/";
+		var version = Application.current.meta.get('version');
+		var marker = modsTarget + ".extracted_" + version;
+
+		// sudah pernah di-extract untuk versi ini, lewati
+		if (FileSystem.exists(marker)) return;
+
+		try {
+			if (!FileSystem.exists(modsTarget)) FileSystem.createDirectory(modsTarget);
+
+			for (assetKey in Assets.list()) {
+				var cleanPath = assetKey;
+				var colonIndex = cleanPath.indexOf(":");
+				if (colonIndex != -1) cleanPath = cleanPath.substring(colonIndex + 1);
+
+				if (!StringTools.startsWith(cleanPath, "mods/")) continue;
+
+				var fullPath = Path.join([getDirectory(), cleanPath]);
+				var dir = Path.directory(fullPath);
+				if (!FileSystem.exists(dir)) FileSystem.createDirectory(dir);
+
+				var bytes:Bytes = null;
+				try bytes = Assets.getBytes(assetKey) catch (e:Dynamic) {}
+				if (bytes != null) File.saveBytes(fullPath, bytes);
+				else trace('Gagal extract: $assetKey');
+			}
+
+			File.saveContent(marker, "ok");
+		} catch (e:Dynamic) {
+			trace('Mods Copy Error: $e');
+		}
+		#end
+	}
+
+	/**
 	 * @param folders Optional list of specific folders (e.g. ["assets/data/"]). If null, copies all assets.
 	 */
 	public static function copyAssets(folders:Array<String> = null, onProgress:String->Int->Int->Void = null, onComplete:Void->Void = null):Void {
